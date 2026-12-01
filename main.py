@@ -1,27 +1,41 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+import os
+import json
 import psycopg2
 from psycopg2.extras import RealDictCursor
-import json
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 app = FastAPI()
 
-# Cho phép trang web (Frontend) gọi được vào Backend này
+# 1. Cấu hình CORS chuẩn
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# DÁN ĐƯỜNG LINK DATABASE CỦA BẠN Ở CHẶNG 1 VÀO ĐÂY:
-DATABASE_URL = "postgresql://postgres:meomeovadhauchuche@db.cfihhjjqqwktggfuhxbs.supabase.co:5432/postgres"
+# 2. Bộ bắt lỗi toàn cục: Nếu Server có lỗi 500, vẫn gắn header CORS để trình duyệt đọc được lỗi thật!
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Lỗi Server: {str(exc)}"},
+        headers={"Access-Control-Allow-Origin": "*"},
+    )
+
+# DÁN LINK TRANSACTION POOLER (CỔNG 6543) CỦA SUPABASE VÀO ĐÂY:
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://postgres.cfihhjjqqwktggfuhxbs:meomeovadhauchuche@aws-1-ap-southeast-1.pooler.supabase.com:6543/postgres"
+)
 
 def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor, sslmode="require")
 
-# Khuôn mẫu dữ liệu nhận từ Frontend
 class LoginRequest(BaseModel):
     username: str
     password: str
@@ -35,13 +49,18 @@ class QuestionCreate(BaseModel):
     answer_json: dict
     explanation: str
 
-# 1. API Đăng nhập
+@app.get("/")
+def health_check():
+    return {"status": "Backend MathExam đang hoạt động!"}
+
 @app.post("/api/login")
 def login(data: LoginRequest):
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT id, username, full_name, role FROM users WHERE username = %s AND password = %s", 
-                (data.username, data.password))
+    cur.execute(
+        "SELECT id, username, full_name, role FROM users WHERE username = %s AND password = %s",
+        (data.username, data.password)
+    )
     user = cur.fetchone()
     cur.close()
     conn.close()
@@ -49,7 +68,6 @@ def login(data: LoginRequest):
         raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu")
     return user
 
-# 2. API Lấy danh sách câu hỏi (Tự động giấu đáp án nếu là học sinh)
 @app.get("/api/questions")
 def get_questions(role: str = "student"):
     conn = get_db()
@@ -57,14 +75,12 @@ def get_questions(role: str = "student"):
     if role == "admin":
         cur.execute("SELECT * FROM questions ORDER BY id DESC")
     else:
-        # Không lấy cột answer_json để học sinh không xem trộm được bằng F12!
         cur.execute("SELECT id, type, topic, content, image_url, options_json FROM questions ORDER BY id DESC")
     rows = cur.fetchall()
     cur.close()
     conn.close()
     return rows
 
-# 3. API Thêm câu hỏi mới (Dành cho Admin)
 @app.post("/api/questions")
 def create_question(q: QuestionCreate):
     conn = get_db()
@@ -74,7 +90,7 @@ def create_question(q: QuestionCreate):
            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (q.type, q.topic, q.content, q.image_url, json.dumps(q.options_json), json.dumps(q.answer_json), q.explanation)
     )
-    new_id = cur.fetchone()['id']
+    new_id = cur.fetchone()["id"]
     conn.commit()
     cur.close()
     conn.close()
