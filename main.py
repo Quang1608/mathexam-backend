@@ -202,3 +202,70 @@ def sync_bulk_from_local(payload: BulkSyncRequest):
     cur.close()
     conn.close()
     return {"added_users": added_users, "added_questions": added_questions}
+
+class PresetExamPayload(BaseModel):
+    id: str | None = None
+    title: str
+    duration: int = 45
+    description: str | None = ""
+    question_ids_json: list[str] = []
+    scoring_config_json: dict = {"mode": "equal"}
+    is_default: bool = False
+
+@app.get("/api/presets")
+def get_preset_exams():
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, title, duration, description,
+               question_ids_json AS "questionIds",
+               scoring_config_json AS "scoringConfig",
+               is_default AS "isDefault"
+        FROM preset_exams
+        ORDER BY created_at DESC
+    """)
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return rows
+
+@app.post("/api/presets")
+def create_preset_exam(p: PresetExamPayload):
+    conn = get_db()
+    cur = conn.cursor()
+    preset_id = p.id or f"preset_{int(time.time() * 1000)}"
+    cur.execute("""
+        INSERT INTO preset_exams (id, title, duration, description, question_ids_json, scoring_config_json, is_default)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (id) DO UPDATE SET
+            title = EXCLUDED.title,
+            duration = EXCLUDED.duration,
+            description = EXCLUDED.description,
+            question_ids_json = EXCLUDED.question_ids_json,
+            scoring_config_json = EXCLUDED.scoring_config_json
+        RETURNING id
+    """, (
+        preset_id, p.title, p.duration, p.description,
+        json.dumps(p.question_ids_json),
+        json.dumps(p.scoring_config_json),
+        p.is_default
+    ))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"id": preset_id, "status": "ok"}
+
+@app.put("/api/presets/{preset_id}")
+def update_preset_exam(preset_id: str, p: PresetExamPayload):
+    p.id = preset_id
+    return create_preset_exam(p)
+
+@app.delete("/api/presets/{preset_id}")
+def delete_preset_exam(preset_id: str):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM preset_exams WHERE id = %s", (preset_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"status": "deleted"}
