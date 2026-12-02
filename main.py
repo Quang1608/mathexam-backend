@@ -284,11 +284,52 @@ class SubmissionIn(BaseModel):
 
 @app.get("/api/submissions")
 def get_submissions():
-    res = supabase.table("submissions").select("*").order("created_at", desc=True).execute()
-    return res.data or []
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id,
+               student_id AS "studentId",
+               student_name AS "studentName",
+               exam_title AS "examTitle",
+               mode,
+               submitted_at AS "submittedAt",
+               time_taken_seconds AS "timeTakenSeconds",
+               total_score AS "totalScore",
+               items_json AS "items"
+        FROM submissions
+        ORDER BY created_at DESC
+    """)
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return rows
 
 @app.post("/api/submissions")
 def create_or_update_submission(sub: SubmissionIn):
-    data = sub.model_dump()
-    res = supabase.table("submissions").upsert(data, on_conflict="id").execute()
-    return {"status": "ok", "data": res.data}
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO submissions (
+            id, student_id, student_name, exam_title, mode,
+            submitted_at, time_taken_seconds, total_score, items_json
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (id) DO UPDATE SET
+            total_score = EXCLUDED.total_score,
+            items_json = EXCLUDED.items_json
+        RETURNING id
+    """, (
+        sub.id,
+        sub.student_id,
+        sub.student_name,
+        sub.exam_title,
+        sub.mode,
+        sub.submitted_at,
+        sub.time_taken_seconds,
+        sub.total_score,
+        json.dumps(sub.items_json)
+    ))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"status": "ok", "id": sub.id}
