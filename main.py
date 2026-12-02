@@ -269,3 +269,26 @@ def delete_preset_exam(preset_id: str):
     cur.close()
     conn.close()
     return {"status": "deleted"}
+
+
+class SubmissionIn(BaseModel):
+    id: str
+    student_id: str
+    student_name: str
+    exam_title: str
+    mode: str = "PRESET"
+    submitted_at: str
+    time_taken_seconds: int = 0
+    total_score: float = 0.0
+    items_json: list = []
+
+@app.get("/api/submissions")
+def get_submissions():
+    res = supabase.table("submissions").select("*").order("created_at", desc=True).execute()
+    return res.data or []
+
+@app.post("/api/submissions")
+def create_or_update_submission(sub: SubmissionIn):
+    data = sub.model_dump()
+    res = supabase.table("submissions").upsert(data, on_conflict="id").execute()
+    return {"status": "ok", "data": res.data}
