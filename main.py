@@ -68,14 +68,34 @@ def login(data: LoginRequest):
         raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu")
     return user
 
+class QuestionPayload(BaseModel):
+    type: str
+    topic: str
+    content: str
+    image_url: str | None = None
+    options_json: dict | None = None
+    option_images: dict | None = None
+    answer_json: dict
+    explanation: str = ""
+    explanation_image: str | None = None
+
 @app.get("/api/questions")
 def get_questions():
     conn = get_db()
     cur = conn.cursor()
     cur.execute("""
-        SELECT id::text, type, topic, content, image_url AS image,
-               options_json AS options, answer_json AS answer, explanation
-        FROM questions ORDER BY id DESC
+        SELECT id::text,
+               type,
+               topic,
+               content,
+               image_url AS image,
+               options_json AS options,
+               option_images AS "optionImages",
+               answer_json AS answer,
+               explanation,
+               explanation_image AS "explanationImage"
+        FROM questions
+        ORDER BY id DESC
     """)
     rows = cur.fetchall()
     cur.close()
@@ -83,19 +103,70 @@ def get_questions():
     return rows
 
 @app.post("/api/questions")
-def create_question(q: QuestionCreate):
+def create_question(q: QuestionPayload):
     conn = get_db()
     cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO questions (type, topic, content, image_url, options_json, answer_json, explanation)
-           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (q.type, q.topic, q.content, q.image_url, json.dumps(q.options_json), json.dumps(q.answer_json), q.explanation)
-    )
-    new_id = cur.fetchone()["id"]
+    cur.execute("""
+        INSERT INTO questions (
+            type, topic, content, image_url,
+            options_json, option_images, answer_json,
+            explanation, explanation_image
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id::text
+    """, (
+        q.type,
+        q.topic,
+        q.content,
+        q.image_url,
+        json.dumps(q.options_json) if q.options_json is not None else None,
+        json.dumps(q.option_images) if q.option_images is not None else None,
+        json.dumps(q.answer_json) if q.answer_json is not None else None,
+        q.explanation,
+        q.explanation_image
+    ))
+    new_row = cur.fetchone()
     conn.commit()
     cur.close()
     conn.close()
-    return {"message": "Đã lưu thành công!", "id": new_id}
+    return {"id": new_row["id"], "status": "created"}
+
+@app.put("/api/questions/{q_id}")
+def update_question(q_id: str, q: QuestionPayload):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        UPDATE questions
+        SET type = %s,
+            topic = %s,
+            content = %s,
+            image_url = %s,
+            options_json = %s,
+            option_images = %s,
+            answer_json = %s,
+            explanation = %s,
+            explanation_image = %s
+        WHERE id::text = %s
+        RETURNING id::text
+    """, (
+        q.type,
+        q.topic,
+        q.content,
+        q.image_url,
+        json.dumps(q.options_json) if q.options_json is not None else None,
+        json.dumps(q.option_images) if q.option_images is not None else None,
+        json.dumps(q.answer_json) if q.answer_json is not None else None,
+        q.explanation,
+        q.explanation_image,
+        q_id
+    ))
+    updated = cur.fetchone()
+    conn.commit()
+    cur.close()
+    conn.close()
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi")
+    return {"id": updated["id"], "status": "updated"}
 
 class RegisterRequest(BaseModel):
     fullName: str
@@ -134,30 +205,6 @@ def register_student(data: RegisterRequest):
     cur.close()
     conn.close()
     return new_user
-
-@app.put("/api/questions/{q_id}")
-def update_question(q_id: int, q: QuestionCreate):
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("""
-        UPDATE questions
-        SET type = %s, topic = %s, content = %s, image_url = %s,
-            options_json = %s, answer_json = %s, explanation = %s
-        WHERE id = %s
-        RETURNING id::text
-    """, (
-        q.type, q.topic, q.content, q.image_url,
-        json.dumps(q.options_json) if q.options_json is not None else None,
-        json.dumps(q.answer_json) if q.answer_json is not None else None,
-        q.explanation, q_id
-    ))
-    updated = cur.fetchone()
-    conn.commit()
-    cur.close()
-    conn.close()
-    if not updated:
-        raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi")
-    return {"id": updated["id"], "status": "updated"}
 
 @app.delete("/api/questions/{q_id}")
 def delete_question(q_id: str):
