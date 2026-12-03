@@ -390,3 +390,74 @@ def create_or_update_submission(sub: SubmissionIn):
     cur.close()
     conn.close()
     return {"status": "ok", "id": sub.id}
+
+class MistakeUpsertPayload(BaseModel):
+    student_id: str
+    question_id: str
+    question_json: dict
+    wrong_count: int = 1
+    is_mastered: bool = False
+    last_wrong_at: str = ""
+
+@app.get("/api/mistakes/{student_id}")
+def get_student_mistakes(student_id: str):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT question_json AS question,
+               wrong_count AS "wrongCount",
+               is_mastered AS "isMastered",
+               last_wrong_at AS "lastWrongAt"
+        FROM student_mistakes
+        WHERE student_id = %s
+        ORDER BY updated_at DESC
+    """, (student_id,))
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return rows
+
+@app.post("/api/mistakes")
+def upsert_student_mistake(m: MistakeUpsertPayload):
+    conn = get_db()
+    cur = conn.cursor()
+    record_id = f"{m.student_id}_{m.question_id}"
+    cur.execute("""
+        INSERT INTO student_mistakes (
+            id, student_id, question_id, question_json,
+            wrong_count, is_mastered, last_wrong_at, updated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+        ON CONFLICT (id) DO UPDATE SET
+            question_json = EXCLUDED.question_json,
+            wrong_count = EXCLUDED.wrong_count,
+            is_mastered = EXCLUDED.is_mastered,
+            last_wrong_at = EXCLUDED.last_wrong_at,
+            updated_at = NOW()
+        RETURNING id
+    """, (
+        record_id,
+        m.student_id,
+        m.question_id,
+        json.dumps(m.question_json),
+        m.wrong_count,
+        m.is_mastered,
+        m.last_wrong_at
+    ))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"status": "ok", "id": record_id}
+
+@app.delete("/api/mistakes/{student_id}/{question_id}")
+def delete_student_mistake(student_id: str, question_id: str):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute(
+        "DELETE FROM student_mistakes WHERE student_id = %s AND question_id = %s",
+        (student_id, question_id)
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"status": "deleted"}
