@@ -69,13 +69,14 @@ def login(data: LoginRequest):
     return user
 
 @app.get("/api/questions")
-def get_questions(role: str = "student"):
+def get_questions():
     conn = get_db()
     cur = conn.cursor()
-    if role == "admin":
-        cur.execute("SELECT * FROM questions ORDER BY id DESC")
-    else:
-        cur.execute("SELECT id, type, topic, content, image_url, options_json FROM questions ORDER BY id DESC")
+    cur.execute("""
+        SELECT id::text, type, topic, content, image_url AS image,
+               options_json AS options, answer_json AS answer, explanation
+        FROM questions ORDER BY id DESC
+    """)
     rows = cur.fetchall()
     cur.close()
     conn.close()
@@ -135,19 +136,28 @@ def register_student(data: RegisterRequest):
     return new_user
 
 @app.put("/api/questions/{q_id}")
-def update_question(q_id: str, q: QuestionUpdate):
+def update_question(q_id: int, q: QuestionCreate):
     conn = get_db()
     cur = conn.cursor()
-    cur.execute(
-        """UPDATE questions
-           SET type=%s, topic=%s, content=%s, image_url=%s, options_json=%s, answer_json=%s, explanation=%s
-           WHERE id::text = %s""",
-        (q.type, q.topic, q.content, q.image_url, json.dumps(q.options_json), json.dumps(q.answer_json), q.explanation, q_id)
-    )
+    cur.execute("""
+        UPDATE questions
+        SET type = %s, topic = %s, content = %s, image_url = %s,
+            options_json = %s, answer_json = %s, explanation = %s
+        WHERE id = %s
+        RETURNING id::text
+    """, (
+        q.type, q.topic, q.content, q.image_url,
+        json.dumps(q.options_json) if q.options_json is not None else None,
+        json.dumps(q.answer_json) if q.answer_json is not None else None,
+        q.explanation, q_id
+    ))
+    updated = cur.fetchone()
     conn.commit()
     cur.close()
     conn.close()
-    return {"message": "Đã cập nhật câu hỏi trên Supabase!"}
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi")
+    return {"id": updated["id"], "status": "updated"}
 
 @app.delete("/api/questions/{q_id}")
 def delete_question(q_id: str):
