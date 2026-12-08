@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from fastapi import FastAPI, HTTPException, Request
@@ -255,6 +256,26 @@ def sync_bulk_from_local(payload: BulkSyncRequest):
             )
             added_questions += 1
 
+    added_categories = 0
+    for cat in payload.categories:
+        cat_id = str(cat.get("id") or f"cat_{int(time.time() * 1000)}")
+        cur.execute("""
+            INSERT INTO exam_categories (id, title, description, image_url, preset_ids_json)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+                title = EXCLUDED.title,
+                description = EXCLUDED.description,
+                image_url = EXCLUDED.image_url,
+                preset_ids_json = EXCLUDED.preset_ids_json
+        """, (
+            cat_id,
+            cat.get("title", "Môn học"),
+            cat.get("description", ""),
+            cat.get("imageUrl") or cat.get("image_url") or "",
+            json.dumps(cat.get("presetIds") or cat.get("preset_ids_json") or [])
+        ))
+        added_categories += 1
+
     conn.commit()
     cur.close()
     conn.close()
@@ -461,3 +482,70 @@ def delete_student_mistake(student_id: str, question_id: str):
     cur.close()
     conn.close()
     return {"status": "deleted"}
+
+
+class CategoryPayload(BaseModel):
+    id: str | None = None
+    title: str
+    description: str | None = ""
+    image_url: str | None = ""
+    preset_ids_json: list = []
+
+@app.get("/api/categories")
+def get_categories():
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id,
+               title,
+               description,
+               image_url AS "imageUrl",
+               preset_ids_json AS "presetIds"
+        FROM exam_categories
+        ORDER BY created_at DESC
+    """)
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return rows
+
+@app.post("/api/categories")
+def create_or_update_category(payload: CategoryPayload):
+    conn = get_db()
+    cur = conn.cursor()
+    cat_id = payload.id or f"cat_{int(time.time() * 1000)}"
+    cur.execute("""
+        INSERT INTO exam_categories (id, title, description, image_url, preset_ids_json)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (id) DO UPDATE SET
+            title = EXCLUDED.title,
+            description = EXCLUDED.description,
+            image_url = EXCLUDED.image_url,
+            preset_ids_json = EXCLUDED.preset_ids_json
+        RETURNING id
+    """, (
+        cat_id,
+        payload.title,
+        payload.description or "",
+        payload.image_url or "",
+        json.dumps(payload.preset_ids_json or [])
+    ))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"id": cat_id, "status": "ok"}
+
+@app.put("/api/categories/{cat_id}")
+def update_category(cat_id: str, payload: CategoryPayload):
+    payload.id = cat_id
+    return create_or_update_category(payload)
+
+@app.delete("/api/categories/{cat_id}")
+def delete_category(cat_id: str):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM exam_categories WHERE id = %s", (cat_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return {"status": "deleted", "id": cat_id}
