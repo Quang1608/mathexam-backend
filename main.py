@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from typing import Optional, Any
 
 app = FastAPI()
 
@@ -70,15 +71,15 @@ def login(data: LoginRequest):
     return user
 
 class QuestionPayload(BaseModel):
-    type: str
-    topic: str
-    content: str
-    image_url: str | None = None
-    options_json: dict | None = None
-    option_images: dict | None = None
-    answer_json: dict
-    explanation: str = ""
-    explanation_image: str | None = None
+    type: str  # Chấp nhận: 'MCQ', 'TRUE_FALSE', 'SHORT_ANSWER', 'SHORT_ANSWER_OPEN', 'ESSAY'
+    topic: Optional[str] = "Tổng hợp"
+    content: Optional[str] = ""
+    image_url: Optional[str] = None
+    options_json: Optional[Any] = None
+    option_images: Optional[Any] = None
+    answer_json: Optional[Any] = None
+    explanation: Optional[str] = ""
+    explanation_image: Optional[str] = None
 
 @app.get("/api/questions")
 def get_questions():
