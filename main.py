@@ -287,21 +287,26 @@ class PresetExamPayload(BaseModel):
     title: str
     duration: int = 45
     description: str | None = ""
-    question_ids_json: list[str] = []
+    reference_url: str | None = ""
+    question_ids_json: list = []
     scoring_config_json: dict = {"mode": "equal"}
     is_default: bool = False
 
 @app.get("/api/presets")
-def get_preset_exams():
+def get_presets():
     conn = get_db()
     cur = conn.cursor()
     cur.execute("""
-        SELECT id, title, duration, description,
+        SELECT id,
+               title,
+               duration,
+               description,
+               COALESCE(reference_url, '') AS "referenceUrl",
                question_ids_json AS "questionIds",
                scoring_config_json AS "scoringConfig",
                is_default AS "isDefault"
         FROM preset_exams
-        ORDER BY created_at DESC
+        ORDER BY id DESC
     """)
     rows = cur.fetchall()
     cur.close()
@@ -309,25 +314,34 @@ def get_preset_exams():
     return rows
 
 @app.post("/api/presets")
-def create_preset_exam(p: PresetExamPayload):
+def create_or_update_preset(payload: PresetExamPayload):
     conn = get_db()
     cur = conn.cursor()
-    preset_id = p.id or f"preset_{int(time.time() * 1000)}"
+    preset_id = payload.id or f"preset_{int(time.time() * 1000)}"
     cur.execute("""
-        INSERT INTO preset_exams (id, title, duration, description, question_ids_json, scoring_config_json, is_default)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO preset_exams (
+            id, title, duration, description, reference_url,
+            question_ids_json, scoring_config_json, is_default
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (id) DO UPDATE SET
             title = EXCLUDED.title,
             duration = EXCLUDED.duration,
             description = EXCLUDED.description,
+            reference_url = EXCLUDED.reference_url,
             question_ids_json = EXCLUDED.question_ids_json,
-            scoring_config_json = EXCLUDED.scoring_config_json
+            scoring_config_json = EXCLUDED.scoring_config_json,
+            is_default = EXCLUDED.is_default
         RETURNING id
     """, (
-        preset_id, p.title, p.duration, p.description,
-        json.dumps(p.question_ids_json),
-        json.dumps(p.scoring_config_json),
-        p.is_default
+        preset_id,
+        payload.title,
+        payload.duration,
+        payload.description or "",
+        payload.reference_url or "",
+        json.dumps(payload.question_ids_json or []),
+        json.dumps(payload.scoring_config_json or {"mode": "equal"}),
+        bool(payload.is_default)
     ))
     conn.commit()
     cur.close()
@@ -335,9 +349,9 @@ def create_preset_exam(p: PresetExamPayload):
     return {"id": preset_id, "status": "ok"}
 
 @app.put("/api/presets/{preset_id}")
-def update_preset_exam(preset_id: str, p: PresetExamPayload):
-    p.id = preset_id
-    return create_preset_exam(p)
+def update_preset(preset_id: str, payload: PresetExamPayload):
+    payload.id = preset_id
+    return create_or_update_preset(payload)
 
 @app.delete("/api/presets/{preset_id}")
 def delete_preset_exam(preset_id: str):
