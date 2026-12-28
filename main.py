@@ -2,6 +2,9 @@ import os
 import json
 import time
 import psycopg2
+import urllib.request
+import urllib.error
+from fastapi import UploadFile, File, Form, HTTPException
 from psycopg2.extras import RealDictCursor
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -362,6 +365,51 @@ def delete_preset_exam(preset_id: str):
     cur.close()
     conn.close()
     return {"status": "deleted"}
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "exam-images")
+
+@app.post("/api/upload-image")
+async def upload_image(
+    file: UploadFile = File(...),
+    folder: str = Form("questions")
+):
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(
+            status_code=500,
+            detail="Chưa cấu hình SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY trên Render"
+        )
+
+    content = await file.read()
+    content_type = file.content_type or "image/jpeg"
+    ext = "png" if "png" in content_type else ("webp" if "webp" in content_type else "jpg")
+    safe_folder = "".join(c for c in folder if c.isalnum() or c in ("-", "_")) or "questions"
+    filename = f"{safe_folder}/{int(time.time() * 1000)}_{os.urandom(4).hex()}.{ext}"
+
+    upload_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{filename}"
+    req = urllib.request.Request(
+        upload_url,
+        data=content,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Content-Type": content_type,
+            "x-upsert": "true"
+        }
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status not in (200, 201):
+                raise HTTPException(status_code=500, detail=f"Supabase Storage lỗi HTTP {resp.status}")
+    except urllib.error.HTTPError as e:
+        err_msg = e.read().decode("utf-8", errors="ignore")
+        raise HTTPException(status_code=500, detail=f"Upload Storage thất bại: {err_msg}")
+
+    public_url = f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_STORAGE_BUCKET}/{filename}"
+    return {"url": public_url}
 
 
 class SubmissionIn(BaseModel):
